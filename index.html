@@ -1,7 +1,141 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MESA CAC Percentile Calculator</title>
+    <style>
+        :root {
+            --primary-color: #2c3e50;
+            --accent-color: #3498db;
+            --bg-color: #f4f7f6;
+        }
+        body { 
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
+            line-height: 1.6; 
+            color: #333; 
+            max-width: 700px; 
+            margin: 40px auto; 
+            padding: 20px; 
+            background-color: var(--bg-color); 
+        }
+        .card { 
+            background: white; 
+            padding: 40px; 
+            border-radius: 12px; 
+            box-shadow: 0 4px 20px rgba(0,0,0,0.08); 
+        }
+        h1 { 
+            color: var(--primary-color); 
+            font-size: 1.8rem; 
+            margin-bottom: 25px;
+            border-bottom: 3px solid var(--accent-color);
+            display: inline-block;
+        }
+        .form-group { margin-bottom: 20px; }
+        label { 
+            display: block; 
+            font-weight: 600; 
+            margin-bottom: 8px; 
+            color: #444;
+        }
+        input, select { 
+            width: 100%; 
+            padding: 12px; 
+            border: 1px solid #ddd; 
+            border-radius: 6px; 
+            font-size: 1rem;
+            transition: border-color 0.3s;
+        }
+        input:focus, select:focus {
+            outline: none;
+            border-color: var(--accent-color);
+        }
+        button { 
+            background: var(--accent-color); 
+            color: white; 
+            border: none; 
+            padding: 15px; 
+            border-radius: 6px; 
+            cursor: pointer; 
+            width: 100%; 
+            font-size: 1.1rem; 
+            font-weight: bold;
+            margin-top: 10px;
+            transition: background 0.3s;
+        }
+        button:hover { background: #2980b9; }
+        #result { 
+            margin-top: 30px; 
+            padding: 20px; 
+            border-radius: 8px; 
+            display: none; 
+            border-left: 5px solid var(--accent-color);
+            background-color: #eaf2f8;
+        }
+        .info-text {
+            font-size: 0.85rem;
+            color: #7f8c8d;
+            margin-top: 5px;
+        }
+        footer { 
+            margin-top: 50px; 
+            font-size: 0.8rem; 
+            color: #95a5a6; 
+            text-align: center; 
+            line-height: 1.4;
+        }
+    </style>
+</head>
+<body>
+
+<div class="card">
+    <h1>CAC Percentil-beräknare</h1>
+    
+    <div class="form-group">
+        <label for="age">Ålder</label>
+        <input type="number" id="age" min="45" max="84" value="60">
+        <div class="info-text">Validerat för åldrar 45–84 år.</div>
+    </div>
+
+    <div class="form-group">
+        <label for="gender">Kön</label>
+        <select id="gender">
+            <option value="male">Man</option>
+            <option value="female">Kvinna</option>
+        </select>
+    </div>
+
+    <div class="form-group">
+        <label for="race">Etnicitet</label>
+        <select id="race">
+            <option value="white">Kaukasisk</option>
+            <option value="black">Afroamerikansk</option>
+            <option value="hispanic">Hispanisk</option>
+            <option value="chinese">Kinesisk</option>
+        </select>
+    </div>
+
+    <div class="form-group">
+        <label for="score">Agatston Score</label>
+        <input type="number" id="score" min="0" value="0" step="1">
+    </div>
+
+    <button onclick="calculate()">Beräkna Percentil</button>
+
+    <div id="result"></div>
+</div>
+
+<footer>
+    <strong>Källa:</strong> Multi-Ethnic Study of Atherosclerosis (MESA).<br>
+    McClelland RL, et al. Circulation. 2006;113(1):30-37.<br><br>
+    <em>Endast för kliniskt forskningsstöd och utbildning.</em>
+</footer>
+
 <script>
-    // MESA-koefficienter (McClelland et al. 2006)
-    // Format: [Intercept, Age_Coefficient, Sigma (SD)]
-    const coefficients = {
+    // Officiella MESA-koefficienter för ln(CAC + 1)
+    // Struktur: [Intercept, Age_Beta, Sigma]
+    const mesaData = {
         male: {
             white: [0.607, 0.076, 1.833],
             black: [0.686, 0.065, 1.848],
@@ -16,12 +150,23 @@
         }
     };
 
-    function normalCDF(z) {
-        // Approximation av kumulativ normalfördelning
-        const t = 1 / (1 + 0.2316419 * Math.abs(z));
-        const d = 0.3989423 * Math.exp(-z * z / 2);
-        const p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274))));
-        return z > 0 ? 1 - p : p;
+    function errorFunction(x) {
+        // Approximation av erf(x) för normalfördelning
+        const a1 =  0.254829592;
+        const a2 = -0.284496736;
+        const a3 =  1.421413741;
+        const a4 = -1.453152027;
+        const a5 =  1.061405429;
+        const p  =  0.3275911;
+        const sign = (x < 0) ? -1 : 1;
+        const z = Math.abs(x);
+        const t = 1.0 / (1.0 + p * z);
+        const y = 1.0 - (((((a5 * t + a4) * t) + a3) * t + a2) * t + a1) * t * Math.exp(-z * z);
+        return sign * y;
+    }
+
+    function normalCDF(x, mean, std) {
+        return 0.5 * (1 + errorFunction((x - mean) / (std * Math.sqrt(2))));
     }
 
     function calculate() {
@@ -29,26 +174,36 @@
         const score = parseFloat(document.getElementById('score').value);
         const gender = document.getElementById('gender').value;
         const race = document.getElementById('race').value;
+        const resultDiv = document.getElementById('result');
 
-        if (score <= 0) {
-            document.getElementById('result').innerHTML = "Vid CAC 0 kan en exakt percentil inte anges förutom att den är under den förväntade medianen för gruppen.";
-            document.getElementById('result').style.display = 'block';
+        if (isNaN(age) || age < 45 || age > 84) {
+            alert("Vänligen ange en ålder mellan 45 och 84 år.");
             return;
         }
 
-        const [intercept, ageCoeff, sigma] = coefficients[gender][race];
+        // Hämta specifika parametrar
+        const [intercept, beta, sigma] = mesaData[gender][race];
         
-        // Beräkna förväntat ln(CAC + 1)
-        const expectedLnCAC = intercept + (ageCoeff * age);
+        // MESA-ekvationen: ln(CAC + 1) förväntas följa en normalfördelning
+        const expectedMean = intercept + (beta * age);
+        const observedValue = Math.log(score + 1);
         
-        // Beräkna Z-score
-        const zScore = (Math.log(score + 1) - expectedLnCAC) / sigma;
+        // Beräkna kumulativ sannolikhet (percentil)
+        let percentile = normalCDF(observedValue, expectedMean, sigma) * 100;
         
-        // Konvertera Z till percentil
-        const percentile = Math.round(normalCDF(zScore) * 100);
-
-        const resultDiv = document.getElementById('result');
+        // Formatera resultatet
         resultDiv.style.display = 'block';
-        resultDiv.innerHTML = `<strong>Resultat:</strong> En Agatston-score på ${score} motsvarar den <strong>${percentile}:e percentilen</strong> för en ${age}-årig person av vald demografi enligt MESA-data.`;
+        let interpretation = "";
+        
+        if (score === 0) {
+            interpretation = "Ett noll-score placerar patienten i den lägsta möjliga percentilen för sin grupp, vilket korrelerar med mycket låg kardiovaskulär risk.";
+        } else {
+            interpretation = `Detta Agatston-score motsvarar den <strong>${Math.round(percentile)}:e percentilen</strong>. Detta innebär att patienten har mer koronarkalk än ${Math.round(percentile)}% av individer med samma ålder, kön och etnicitet i MESA-kohorten.`;
+        }
+
+        resultDiv.innerHTML = `<strong>Resultat:</strong><br>${interpretation}`;
     }
 </script>
+
+</body>
+</html>
